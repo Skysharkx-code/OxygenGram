@@ -68,7 +68,7 @@ jobs:
           bv.write_text(text, encoding="utf-8")
           EOF
 
-      - name: Integrate OxygenGram Core Hooks & Branding
+      - name: Integrate OxygenGram Core Hooks, Package ID & Multi-ABI
         run: |
           python3 - << 'EOF'
           import re
@@ -103,22 +103,35 @@ jobs:
           if strings_xml.exists():
               s_text = strings_xml.read_text(encoding="utf-8")
               s_text = re.sub(r'(<string name="AppName">)[^<]*(</string>)', r'\1OxygenGram\2', s_text)
-              s_text = re.sub(r'(<string name="AppNameBeta">)[^<]*(</string>)', r'\1OxygenGram Beta\2', s_text)
+              s_text = re.sub(r'(<string name="AppNameBeta">)[^<]*(</string>)', r'\1OxygenGram\2', s_text)
               strings_xml.write_text(s_text, encoding="utf-8")
 
-          # 4. Ограничение NDK-сборки только под arm64-v8a
-          app_gradle = Path("TMessagesProj/build.gradle")
-          if app_gradle.exists():
-              g_text = app_gradle.read_text(encoding="utf-8")
-              g_text = re.sub(r'abiFilters\s+[^\r\n]+', 'abiFilters "arm64-v8a"', g_text)
-              g_text = re.sub(r'include\s+["\']armeabi-v7a["\'][^\r\n]+', 'include "arm64-v8a"', g_text)
-              app_gradle.write_text(g_text, encoding="utf-8")
+          # 4. Уникальный applicationId и сборка под arm64-v8a (телефоны) + x86_64 (WayDroid/ПК)
+          for gradle_path in ["TMessagesProj/build.gradle", "TMessagesProj_App/build.gradle"]:
+              gf = Path(gradle_path)
+              if gf.exists():
+                  g_text = gf.read_text(encoding="utf-8")
+                  g_text = re.sub(r'applicationId\s+["\']org\.telegram\.messenger["\']', 'applicationId "org.oxygengram.messenger"', g_text)
+                  g_text = re.sub(r'applicationIdSuffix\s+["\']\.beta["\']', '// applicationIdSuffix ".beta"', g_text)
+                  g_text = re.sub(r'abiFilters\s+[^\r\n]+', 'abiFilters "arm64-v8a", "x86_64"', g_text)
+                  g_text = re.sub(r'include\s+["\']armeabi-v7a["\'][^\r\n]+', 'include "arm64-v8a", "x86_64"', g_text)
+                  gf.write_text(g_text, encoding="utf-8")
+
+          # 5. Замена жестко заданных authorities и permissions в AndroidManifest.xml на ${applicationId}
+          for manifest_path in ["TMessagesProj/src/main/AndroidManifest.xml", "TMessagesProj_App/src/main/AndroidManifest.xml"]:
+              mf = Path(manifest_path)
+              if mf.exists():
+                  m_text = mf.read_text(encoding="utf-8")
+                  m_text = m_text.replace('android:authorities="org.telegram.messenger', 'android:authorities="${applicationId}')
+                  m_text = m_text.replace('android:name="org.telegram.messenger.permission.', 'android:name="${applicationId}.permission.')
+                  m_text = m_text.replace('android:permission="org.telegram.messenger.permission.', 'android:permission="${applicationId}.permission.')
+                  mf.write_text(m_text, encoding="utf-8")
           EOF
 
-      - name: Build OxygenGram APK (arm64-v8a)
+      - name: Build OxygenGram APK (arm64-v8a + x86_64)
         run: |
           chmod +x gradlew
-          ./gradlew :TMessagesProj_App:assembleAfatDebug -Pandroid.injected.build.abi=arm64-v8a --parallel --max-workers=4 --no-daemon --stacktrace
+          ./gradlew :TMessagesProj_App:assembleAfatDebug --parallel --max-workers=4 --no-daemon --stacktrace
 
       - name: Collect Built APKs
         run: |
@@ -133,7 +146,7 @@ jobs:
               if "collected_apks" in apk.parts:
                   continue
               module_name = apk.parts[0] if len(apk.parts) > 1 else "app"
-              dest_name = f"{module_name}-{apk.name}"
+              dest_name = f"OxygenGram-{module_name}.apk"
               shutil.copy2(apk, out / dest_name)
               size_mb = apk.stat().st_size / (1024 * 1024)
               print(f"Collected: {apk} -> collected_apks/{dest_name} ({size_mb:.1f} MB)")
@@ -142,6 +155,6 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OxygenGram-arm64-debug
+          name: OxygenGram-universal
           path: collected_apks/*.apk
           if-no-files-found: error
