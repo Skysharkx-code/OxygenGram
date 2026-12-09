@@ -24,16 +24,15 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install required NDK and CMake
+      - name: Install required Android SDK packages, NDK and CMake
         run: |
+          SDKMANAGER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager | head -n 1)
           NDK_VER=$(grep -rnE "ndkVersion" build.gradle TMessagesProj/build.gradle 2>/dev/null | head -n 1 | sed -E 's/.*["''']([^"''']+)["'''].*/\1/')
           if [ -z "$NDK_VER" ]; then NDK_VER="26.3.11579264"; fi
+          echo "Using sdkmanager: $SDKMANAGER"
           echo "Installing NDK: $NDK_VER"
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "ndk;${NDK_VER}" "cmake;3.22.1"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platform-tools" "ndk;${NDK_VER}" "cmake;3.22.1"
 
       - name: Inject Telegram APP_ID and APP_HASH
         env:
@@ -88,7 +87,10 @@ jobs:
       - name: Build OxygenGram APK
         run: |
           chmod +x gradlew
-          ./gradlew assembleAfatDebug --no-daemon --stacktrace
+          TASK=$(./gradlew tasks --all | grep -oE 'assemble(Afat|Arm64|Standalone|HA)?Debug' | head -n 1)
+          if [ -z "$TASK" ]; then TASK="assembleDebug"; fi
+          echo "Running Gradle task: $TASK"
+          ./gradlew "$TASK" --no-daemon --stacktrace
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
