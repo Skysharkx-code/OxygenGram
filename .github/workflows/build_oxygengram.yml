@@ -8,7 +8,7 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
 
     steps:
       - name: Checkout repository and native submodules
@@ -68,7 +68,7 @@ jobs:
           bv.write_text(text, encoding="utf-8")
           EOF
 
-      - name: Integrate OxygenGram Core Hooks & Branding
+      - name: Integrate OxygenGram Core Hooks, Branding & ARM64 Optimization
         run: |
           python3 - << 'EOF'
           import re
@@ -105,19 +105,27 @@ jobs:
               s_text = re.sub(r'(<string name="AppName">)[^<]*(</string>)', r'\1OxygenGram\2', s_text)
               s_text = re.sub(r'(<string name="AppNameBeta">)[^<]*(</string>)', r'\1OxygenGram Beta\2', s_text)
               strings_xml.write_text(s_text, encoding="utf-8")
+
+          # 4. Ограничение NDK-сборки только под arm64-v8a для ускорения в 4 раза
+          app_gradle = Path("TMessagesProj/build.gradle")
+          if app_gradle.exists():
+              g_text = app_gradle.read_text(encoding="utf-8")
+              g_text = re.sub(r'abiFilters\s+[^\r\n]+', 'abiFilters "arm64-v8a"', g_text)
+              g_text = re.sub(r'include\s+["\']armeabi-v7a["\'][^\r\n]+', 'include "arm64-v8a"', g_text)
+              app_gradle.write_text(g_text, encoding="utf-8")
           EOF
 
-      - name: Build OxygenGram APK
+      - name: Build OxygenGram APK (arm64-v8a)
         run: |
           chmod +x gradlew
           TASK=$(./gradlew tasks --all | grep -woE 'assemble(Afat|Arm64|Standalone|HA)?Debug' | head -n 1)
           if [ -z "$TASK" ]; then TASK="assembleDebug"; fi
           echo "Running Gradle task: $TASK"
-          ./gradlew "$TASK" --no-daemon --stacktrace
+          ./gradlew "$TASK" -Pandroid.injected.build.abi=arm64-v8a --parallel --max-workers=4 --no-daemon --stacktrace
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: OxygenGram-debug
+          name: OxygenGram-arm64-debug
           path: "**/build/outputs/apk/**/*.apk"
           if-no-files-found: error
