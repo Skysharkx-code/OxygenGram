@@ -29,19 +29,18 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager | head -n 1)
           python3 - << 'EOF'
-          import os, re, pathlib
+          import re, pathlib
           ver = "26.3.11579264"
           for p in ["build.gradle", "TMessagesProj/build.gradle"]:
               f = pathlib.Path(p)
               if f.exists():
-                  m = re.search(r'ndkVersion\s*["']([^"']+)["']', f.read_text(encoding="utf-8"))
+                  m = re.search(r'ndkVersion\s*["\']([^"\']+)["\']', f.read_text(encoding="utf-8"))
                   if m:
                       ver = m.group(1)
                       break
-          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
-              env_file.write(f"NDK_VER={ver}
-")
+          pathlib.Path("/tmp/ndk_ver.txt").write_text(ver, encoding="utf-8")
           EOF
+          NDK_VER=$(cat /tmp/ndk_ver.txt)
           echo "Using sdkmanager: $SDKMANAGER"
           echo "Installing NDK: $NDK_VER"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
@@ -75,13 +74,15 @@ jobs:
           import re
           from pathlib import Path
 
+          nl = chr(10)
+
           # 1. Инициализация OxygenConfig в ApplicationLoader.java
           app_loader = Path("TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java")
           text = app_loader.read_text(encoding="utf-8")
           if "OxygenConfig.init" not in text:
               text = text.replace(
                   "super.onCreate();",
-                  "super.onCreate();\n        org.telegram.oxygen.core.OxygenConfig.init(getApplicationContext());",
+                  "super.onCreate();" + nl + "        org.telegram.oxygen.core.OxygenConfig.init(getApplicationContext());",
                   1
               )
               app_loader.write_text(text, encoding="utf-8")
@@ -93,7 +94,7 @@ jobs:
           if "OxygenPrivacyInterceptor" not in conn_text and target in conn_text:
               idx = conn_text.index(target)
               brace_idx = conn_text.index("{", idx) + 1
-              hook = "\n        if (org.telegram.oxygen.privacy.OxygenPrivacyInterceptor.interceptRequest(object, completionBlock)) { return 0; }"
+              hook = nl + "        if (org.telegram.oxygen.privacy.OxygenPrivacyInterceptor.interceptRequest(object, completionBlock)) { return 0; }"
               conn_text = conn_text[:brace_idx] + hook + conn_text[brace_idx:]
               conn_mgr.write_text(conn_text, encoding="utf-8")
 
